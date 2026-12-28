@@ -32,7 +32,7 @@ class AttendanceIdempotencyTest {
                 return true;
             }));
             assertTrue(first.get(10, TimeUnit.SECONDS));
-            assertTrue(tx.execute(status -> service.alreadyApplied(key, 1, "adjustments", new Input("ENTRY", "Prueba"))));
+            assertEquals(Boolean.TRUE, tx.execute(status -> service.alreadyApplied(key, 1, "adjustments", new Input("ENTRY", "Prueba"))));
             assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM intra.test_changes", Integer.class));
             assertThrows(ResponseStatusException.class, () -> tx.execute(status -> service.alreadyApplied(key, 1, "adjustments", new Input("EXIT", "Prueba"))));
             assertThrows(ResponseStatusException.class, () -> tx.execute(status -> service.alreadyApplied(key, 2, "adjustments", new Input("ENTRY", "Prueba"))));
@@ -41,7 +41,7 @@ class AttendanceIdempotencyTest {
                 assertFalse(service.alreadyApplied(rollbackKey, 1, "adjustments", new Input("ENTRY", "Rollback")));
                 status.setRollbackOnly();
             });
-            assertFalse(tx.execute(status -> service.alreadyApplied(rollbackKey, 1, "adjustments", new Input("ENTRY", "Rollback"))));
+            assertEquals(Boolean.FALSE, tx.execute(status -> service.alreadyApplied(rollbackKey, 1, "adjustments", new Input("ENTRY", "Rollback"))));
             String concurrentKey = UUID.randomUUID().toString();
             var entered = new CountDownLatch(1);
             var release = new CountDownLatch(1);
