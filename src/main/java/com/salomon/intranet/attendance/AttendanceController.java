@@ -29,10 +29,21 @@ public class AttendanceController {
     private static final ZoneId LIMA = ZoneId.of("America/Lima");
     private final JdbcTemplate jdbc;
     private final StaffAuthController auth;
+    private final AttendanceIdempotency idempotency;
 
     public AttendanceController(JdbcTemplate jdbc, StaffAuthController auth) {
         this.jdbc = jdbc;
         this.auth = auth;
+        this.idempotency = new AttendanceIdempotency(jdbc);
+    }
+
+    @GetMapping("/idempotency")
+    public Map<String, Object> idempotencyAvailable(@RequestHeader(value="Authorization",required=false) String authorization) {
+        var viewer = auth.me(authorization);
+        if (!java.util.Set.of("SA","ADMIN","RECEPCION").contains(viewer.role()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Acceso restringido");
+        Boolean available = jdbc.queryForObject("SELECT to_regclass('intra.attendance_idempotency') IS NOT NULL", Boolean.class);
+        return Map.of("enabled", Boolean.TRUE.equals(available));
     }
 
     public record DailyPunch(long id, String time, String deviceName,
@@ -230,10 +241,12 @@ public class AttendanceController {
     @Transactional
     public Map<String,Object> saveOuting(
         @RequestHeader(value="Authorization",required=false) String authorization,
+        @RequestHeader(value="Idempotency-Key",required=false) String requestKey,
         @RequestBody OutingInput input) {
         var viewer=auth.me(authorization);
         if(!java.util.Set.of("SA","ADMIN","RECEPCION").contains(viewer.role()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"No autorizado a registrar salidas");
+        if (idempotency.alreadyApplied(requestKey, viewer.id(), "outings", input)) return Map.of("saved", true, "replayed", true);
         if(input==null||input.date()==null||input.employeeId()<1||
             input.date().isBefore(LocalDate.of(2000,1,1))||input.date().isAfter(LocalDate.now(LIMA)))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Fecha o trabajador inválido");
@@ -296,10 +309,12 @@ public class AttendanceController {
     @PostMapping("/outings/correct")
     @Transactional
     public Map<String,Object> correctOuting(@RequestHeader(value="Authorization",required=false) String authorization,
+        @RequestHeader(value="Idempotency-Key",required=false) String requestKey,
         @RequestBody OutingCorrection in){
         var viewer=auth.me(authorization);
         if(!java.util.Set.of("SA","ADMIN","RECEPCION").contains(viewer.role()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"No autorizado a corregir salidas");
+        if (idempotency.alreadyApplied(requestKey, viewer.id(), "outings-correct", in)) return Map.of("saved", true, "replayed", true);
         var today=LocalDate.now(LIMA);
         if(in==null||in.employeeId()<1||in.outingId()<1||in.date()==null||
             in.date().isBefore(LocalDate.of(2000,1,1))||in.date().isAfter(today)||in.action()==null||
@@ -383,11 +398,13 @@ public class AttendanceController {
     @Transactional
     public Map<String,Object> saveObservation(
         @RequestHeader(value="Authorization",required=false) String authorization,
+        @RequestHeader(value="Idempotency-Key",required=false) String requestKey,
         @RequestBody ObservationInput input) {
         var viewer = auth.me(authorization);
         if (!java.util.Set.of("SA","ADMIN","RECEPCION").contains(viewer.role())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"No autorizado a editar observaciones");
         }
+        if (idempotency.alreadyApplied(requestKey, viewer.id(), "observations", input)) return Map.of("saved", true, "replayed", true);
         if (input == null || input.date() == null || input.text() == null ||
             input.text().length() > 1000 || (input.slot() != 1 && input.slot() != 2 && input.slot() != 3) ||
             input.date().isBefore(LocalDate.of(2000,1,1)) || input.date().isAfter(LocalDate.now(LIMA))) {
@@ -441,11 +458,13 @@ public class AttendanceController {
     @Transactional
     public Map<String, Object> adjust(
         @RequestHeader(value="Authorization",required=false) String authorization,
+        @RequestHeader(value="Idempotency-Key",required=false) String requestKey,
         @RequestBody AdjustmentInput input) {
         var viewer = auth.me(authorization);
         if (!java.util.Set.of("SA","ADMIN","RECEPCION").contains(viewer.role())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"No puedes modificar asistencia");
         }
+        if (idempotency.alreadyApplied(requestKey, viewer.id(), "adjustments", input)) return Map.of("saved", true, "replayed", true);
         String action=input==null||input.action()==null?"SET":input.action();
         if (input == null || input.date() == null || input.field() == null ||
             !java.util.Set.of("SET","FILL","CLEAR").contains(action) ||
@@ -529,10 +548,12 @@ public class AttendanceController {
     @Transactional
     public Map<String,Object> reorder(
         @RequestHeader(value="Authorization",required=false) String authorization,
+        @RequestHeader(value="Idempotency-Key",required=false) String requestKey,
         @RequestBody ReorderInput input){
         var viewer=auth.me(authorization);
         if(!java.util.Set.of("SA","ADMIN","RECEPCION").contains(viewer.role()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"No puedes modificar asistencia");
+        if (idempotency.alreadyApplied(requestKey, viewer.id(), "reorder", input)) return Map.of("saved", true, "replayed", true);
         if(input==null||input.date()==null||input.employeeId()<1||input.fromField()==null||input.toField()==null||
             !DailyAttendanceRules.ORDER.contains(input.fromField())||!DailyAttendanceRules.ORDER.contains(input.toField())||
             input.fromField().equals(input.toField())||input.expectedTime()==null||input.reason()==null||
